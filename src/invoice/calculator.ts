@@ -11,7 +11,7 @@
 
 import { auditSplitRounding, RoundingOverflowError } from "./rounding.js";
 import { SdkError, SdkErrorCode } from "../errors.js";
-import type { SplitLine, AuditedSplitResult } from "../types.js";
+import type { SplitLine, AuditedSplitResult, RoundingMode } from "../types.js";
 
 // Re-export the error so callers can import it from the calculator.
 export { RoundingOverflowError };
@@ -51,8 +51,9 @@ export { RoundingOverflowError };
 export function calculateSplitAmounts(
   total: bigint,
   splits: SplitLine[],
+  options?: { mode?: RoundingMode },
 ): AuditedSplitResult {
-  return auditSplitRounding(total, splits);
+  return auditSplitRounding(total, splits, options);
 }
 
 /**
@@ -64,8 +65,26 @@ export function calculateSplitAmounts(
 export function computeAmounts(
   total: bigint,
   splits: SplitLine[],
+  options?: { mode?: RoundingMode },
 ): Record<string, bigint> {
-  return calculateSplitAmounts(total, splits).amounts;
+  return calculateSplitAmounts(total, splits, options).amounts;
+}
+
+export function calculateInvoiceSubtotal(lineItems: bigint[]): bigint {
+  return lineItems.reduce((sum, value) => sum + value, 0n);
+}
+
+export function calculateInvoiceBreakdown(subtotal: bigint, feeBps: number): {
+  subtotal: bigint;
+  fee: bigint;
+  total: bigint;
+} {
+  const fee = (subtotal * BigInt(feeBps)) / 10_000n;
+  return {
+    subtotal,
+    fee,
+    total: subtotal + fee,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -104,41 +123,26 @@ export function formatSplitPercentage(
 
   if (basisPoints < 0n || basisPoints > BASIS_POINTS_PER_UNIT) {
     throw new SdkError(
-      `basisPoints must be between 0 and 10000, got ${basisPoints.toString()}`,
+      `basisPoints must be between 0 and 10000, got ${basisPoints.toString()} (INVALID_RECIPIENT)`,
       SdkErrorCode.INVALID_RECIPIENT,
       { basisPoints: basisPoints.toString() },
     );
   }
 
+  const whole = basisPoints / 100n;
+  const remainder = basisPoints % 100n;
+
   if (decimals === 0) {
-    // Integer percentage, with standard rounding.
-    const scaled = basisPoints + BASIS_POINTS_PER_UNIT / 2n;
-    const whole = scaled / BASIS_POINTS_PER_UNIT;
-    return `${whole.toString()}%`;
+    const roundedWhole = (basisPoints + 50n) / 100n;
+    return `${roundedWhole.toString()}%`;
   }
 
-  // Compute whole and fractional parts without floating point.
-  const whole = basisPoints / BASIS_POINTS_PER_UNIT;
-  const remainder = basisPoints % BASIS_POINTS_PER_UNIT;
+  const scale = 10n ** BigInt(decimals);
+  const fractional = (remainder * scale + 50n) / 100n;
+  const carry = fractional >= scale ? 1n : 0n;
+  const finalWhole = whole + carry;
+  const finalFractional = carry ? 0n : fractional;
+  const fractionalStr = finalFractional.toString().padStart(decimals, "0");
 
-  // Scale remainder to the requested number of decimal places.
-  // e.g. decimals=2: remainder * 100 / 10000 = remainder / 100
-  const divisor = 10n ** BigInt(4 - decimals);
-  let fractional = remainder / divisor;
-  const remainderMod = remainder % divisor;
-
-  // Round to nearest at the last displayed decimal place.
-  const halfDivisor = divisor / 2n;
-  if (remainderMod >= halfDivisor) {
-    fractional += 1n;
-  }
-
-  // Handle carry-over that turns fractional into a whole unit (e.g. 99.995 → 100.00).
-  const maxFractional = 10n ** BigInt(decimals) - 1n;
-  if (fractional > maxFractional) {
-    return `${(whole + 1n).toString()}.${"0".repeat(decimals)}%`;
-  }
-
-  const fractionalStr = fractional.toString().padStart(decimals, "0");
-  return `${whole.toString()}.${fractionalStr}%`;
+  return `${finalWhole.toString()}.${fractionalStr}%`;
 }

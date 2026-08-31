@@ -12,7 +12,28 @@
  */
 
 import { StellarSplitError } from "../errors.js";
-import type { SplitLine, AuditedSplitResult, RoundingAdjustment } from "../types.js";
+import type { SplitLine, AuditedSplitResult, RoundingAdjustment, RoundingMode } from "../types.js";
+
+export interface RoundingOptions {
+  mode?: RoundingMode;
+}
+
+function roundShare(value: number, mode: RoundingMode): bigint {
+  switch (mode) {
+    case "ceiling":
+      return BigInt(Math.ceil(value));
+    case "bankers": {
+      const floored = Math.floor(value);
+      const fractional = value - floored;
+      if (fractional < 0.5) return BigInt(floored);
+      if (fractional > 0.5) return BigInt(floored + 1);
+      return BigInt(floored + (floored % 2 === 0 ? 0 : 1));
+    }
+    case "floor":
+    default:
+      return BigInt(Math.floor(value));
+  }
+}
 
 // ---------------------------------------------------------------------------
 // RoundingOverflowError
@@ -101,6 +122,7 @@ export class RoundingOverflowError extends StellarSplitError {
 export function auditSplitRounding(
   total: bigint,
   splits: SplitLine[],
+  options: RoundingOptions = {},
 ): AuditedSplitResult {
   if (splits.length === 0) {
     return { amounts: {}, adjustments: [], total };
@@ -123,11 +145,12 @@ export function auditSplitRounding(
 
   const entries: Entry[] = splits.map((line) => {
     const exactShare = totalFloat * line.ratio;
-    const floorInt = Math.floor(exactShare);
+    const roundedBase = roundShare(exactShare, options.mode ?? "floor");
+    const frac = exactShare - Number(roundedBase);
     return {
       recipientId: line.recipientId,
-      floor: BigInt(floorInt),
-      frac: exactShare - floorInt,
+      floor: roundedBase,
+      frac,
     };
   });
 

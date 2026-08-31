@@ -88,6 +88,24 @@ export interface Payment {
   donateOnFailure?: boolean;
 }
 
+export type RoundingMode = "floor" | "ceiling" | "bankers";
+
+export interface SplitLine {
+  recipientId: string;
+  ratio: number;
+}
+
+export interface RoundingAdjustment {
+  recipientId: string;
+  delta: bigint;
+}
+
+export interface AuditedSplitResult {
+  amounts: Record<string, bigint>;
+  adjustments: RoundingAdjustment[];
+  total: bigint;
+}
+
 /** A payment event reconstructed from contract event history. */
 export interface PaymentEventRecord extends Payment {
   /** Ledger sequence when the event was emitted. */
